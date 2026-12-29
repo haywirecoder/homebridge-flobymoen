@@ -17,6 +17,7 @@ class FloWaterSensor {
     this.batteryLevel = device.batterylevel ?? 0;
     this.IsTemperatureAndHumidity = config.showTemperatureAndHumidity ?? true;
     this.flo = flo;
+    this.device = device;
     this.deviceid = device.deviceid.toString();
     this.uuid = UUIDGen.generate(this.deviceid);
     this.flo.on(this.deviceid, this.refreshState.bind(this));
@@ -114,6 +115,9 @@ class FloWaterSensor {
       humService = this.accessory.getService(this.Service.HumiditySensor);
       if (humService != undefined) this.accessory.removeService(humService);  
     }
+
+    // Report the state found at startup. Otherwise a sensor that is already wet shows no leak until it next checks in.
+    this.refreshState({ device: this.device });
   }
 
   async getLeakStatus(callback) {
