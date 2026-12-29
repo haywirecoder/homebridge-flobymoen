@@ -7,8 +7,11 @@ const crypto = require('crypto');
 
 // Dedicated axios instance with keep-alive disabled. The global agent reuses a single TLS socket
 // for every poll, which triggers MaxListenersExceededWarning (error listeners pile up on the socket).
+// The time limit applies to every request, so one lost response can't block the plug-in forever.
+const TIMEOUT = 120000;
 const floHttp = axios.create({
-    httpsAgent: new https.Agent({ keepAlive: false })
+    httpsAgent: new https.Agent({ keepAlive: false }),
+    timeout: TIMEOUT
 });
 
 // URL constant for retrieving data
@@ -29,7 +32,6 @@ const FLO_V2_USERS_ME    = FLO_V2_API_BASE + '/users/me';
 const FLO_PRESENCE_HEARTBEAT = FLO_V2_API_BASE + '/presence/me';
 // Generic header for Safari macOS to interact with Flo api
 const FLO_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.117 Safari/537.36';
-const TIMEOUT = 120000;
 const FLO_WATERSENSOR ='puck_oem';
 const FLO_SMARTWATER = 'flo_device_v2';
 const TOKEN_REFRESH_FRACTION = 0.8;
@@ -39,6 +41,8 @@ class FlobyMoen extends EventEmitter {
     flo_devices = [];
     flo_locations = [];
     excludedDevices = []
+    // Ids of excluded devices that discovery has already looked at
+    skippedDevices = new Set();
     tokenRefreshHandle;
     deviceRefreshHandle;
     alertRefreshHandle;
@@ -347,12 +351,15 @@ class FlobyMoen extends EventEmitter {
     };
 
     // Discover and configure  that have been registered for this account. 
+    // Returns true once every device has been read. After a failure it can be called again: devices that
+    // were already read are kept as they are, and only the missing ones are added.
       async discoverDevices() {
 
          // Do we have a valid sessions? 
-         if (!this.isLoggedIn()) {
-            await this.refreshToken();
+         if (!this.isLoggedIn() && !(await this.refreshToken())) {
+            return false;
         }
+        var complete = true;
         // Create path for locations listing
         var url = FLO_V2_API_BASE + "/users/" + this.auth_token.user_id + "?expand=locations"; 
 
@@ -368,6 +375,8 @@ class FlobyMoen extends EventEmitter {
                     this.flo_locations[i] = locations_info.data.locations[i].id;
                     // for each location get devices
                     for (var z = 0; z < locations_info.data.locations[i].devices.length; z++) {
+                        const listedId = locations_info.data.locations[i].devices[z].id;
+                        if (this.skippedDevices.has(listedId) || this.flo_devices.some(known => known.deviceid === listedId)) continue;
                         url = FLO_V2_API_BASE + "/devices/" + locations_info.data.locations[i].devices[z].id;
                         try {
                             const device_response = await floHttp.get(url, discoverHeader);
@@ -375,7 +384,7 @@ class FlobyMoen extends EventEmitter {
                             this.log.debug("Device Raw Data: ", device_info.data);
                             if (this.excludedDevices.includes(device_info.data.serialNumber) || this.excludedDevices.includes(device_info.data.deviceid)) {
                                 this.log.info(`Flo Info: Excluding sensor with serial number '${device_info.data.serialNumber}' with device ID of '${device_info.data.deviceid}'`);
-                               
+                                this.skippedDevices.add(listedId);
                             } else {
                                 if (device_info.data.id != undefined) {
                                     // create flo device object
@@ -429,18 +438,24 @@ class FlobyMoen extends EventEmitter {
                                     this.log.debug("Adding Device: ", device);
                                     this.flo_devices.push(device);
                                 }
-                                else
+                                else {
+                                    complete = false;
                                     this.log.error("Flo error devices: " + device_info.data);
+                                }
                             }
                         } 
                         catch(err) {
+                            complete = false;
+                            this.checkAuthFailure(err);
                             this.log.error("Flo error devices: " + err.message);
                         };
                     }
                 }
-                return true;
+                return complete;
         } catch(err) {
-            this.log.error("Flo error device discovery unsuccessful:  " + err.message + ". Please check your configuration and restart the plug-in");
+            // A cached token can be rejected before it expires. Drop it so the next attempt logs in again.
+            this.checkAuthFailure(err);
+            this.log.error("Flo error device discovery unsuccessful:  " + err.message);
             return false;
         }
     };
