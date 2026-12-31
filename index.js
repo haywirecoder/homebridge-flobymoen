@@ -12,6 +12,10 @@ const FLO_SMARTWATER = 'flo_device_v2';
 const PLUGIN_NAME = 'homebridge-flobymoen';
 const PLATFORM_NAME = 'Flo-by-Moen';
 
+// Time between attempts to load the devices at startup. Doubles after each failure, up to the maximum.
+const FIRST_RETRY = 10 * 1000;
+const MAX_RETRY = 5 * 60 * 1000;
+
 
 var Accessory, Service, Characteristic, UUIDGen;
 
@@ -22,6 +26,8 @@ class FloByMoenPlatform {
     this.devices = [];
     this.accessories = [];
     this.floDeviceAccessory = [];
+    // Number of Flo devices that already have their accessories
+    this.configuredDevices = 0;
     this.api = api;  
     this.refreshInterval = config.deviceRefresh || 90;
     this.securityControlOption = config.securityControlOption || 0;
@@ -66,20 +72,32 @@ class FloByMoenPlatform {
     api.on('didFinishLaunching', () => {
 
       // When login completes discover devices with flo account
-      this.initialLoad.then(() => {
-          // Discover devices
-          if (this.flo.isLoggedIn()){
-            this.log.info("Initializing Flo devices...")
-            this.flo.discoverDevices().then (() => {
-            // Once devices are discovered update Homekit accessories
-            this.refreshAccessories();
-            })
-          }
-          else
-            // User login wasn't success graceful end initialization. 
-            this.log.error("Plug-in configuration error: Flo authentication error, please review your authentication information.'")
-        })
+      this.initialLoad.then(() => this.loadDevices());
     });
+  }
+
+  // Discover devices and create their accessories, trying again until every device has been read.
+  async loadDevices() {
+    var loaded = false;
+
+    if (this.flo.isLoggedIn()) {
+      this.log.info("Initializing Flo devices...");
+      loaded = await this.flo.discoverDevices();
+      this.refreshAccessories();
+    }
+    else
+      this.log.error("Flo login failed. If this keeps happening, please review your authentication information.");
+
+    for (var wait = FIRST_RETRY; !loaded; wait = Math.min(wait * 2, MAX_RETRY)) {
+      this.log.warn(`Not all Flo devices could be loaded. Trying again in ${wait / 1000} seconds.`);
+      await new Promise(resolve => setTimeout(resolve, wait));
+      loaded = await this.flo.discoverDevices();
+      this.refreshAccessories();
+    }
+
+    // Clean accessories with no association with Flo devices. This is only safe once every device has been
+    // read: a device that failed to load would lose its room and automations in HomeKit.
+    if (this.flo.flo_devices.length > 0) this.orphanAccessory();
   }
 
   // Create associates in Homekit based on devices in flo account
@@ -93,8 +111,11 @@ class FloByMoenPlatform {
   var IsPSIlux =  this.config.showGPMPSIasLight ? this.config.showGPMPSIasLight : false;
   var lwatersensor = 0;
 
-  if (this.flo.flo_devices.length <=0 ) return;
-  for (var i = 0; i < this.flo.flo_devices.length; i++) {
+  // Devices found by an earlier attempt already have their accessories and are being polled.
+  const isFirstLoad = this.configuredDevices == 0;
+  if (this.configuredDevices >= this.flo.flo_devices.length) return;
+  for (var i = this.configuredDevices; i < this.flo.flo_devices.length; i++) {
+    this.configuredDevices = i + 1;
     let currentDevice = this.flo.flo_devices[i];
     switch (currentDevice.type) {
         case FLO_SMARTWATER:
@@ -219,9 +240,8 @@ class FloByMoenPlatform {
        }
     }
     if(lwatersensor > 0) this.log.info(`${lwatersensor} Water sensor(s) discovered and configured.`);
-    // Clean accessories with no association with Flo devices.
-    this.orphanAccessory();
-  
+    if (!isFirstLoad) return;
+
     this.log.info(`Flo device updates complete, background polling process started.`);
     this.log.info(`Device(s) will be polled each ${Math.floor((this.refreshInterval / 60))} min(s) ${Math.floor((this.refreshInterval % 60))} second(s).`);     
    
