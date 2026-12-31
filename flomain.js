@@ -631,6 +631,16 @@ class FlobyMoen extends EventEmitter {
         };
     };
 
+    // Has the water reading or the number of open alerts changed since the last update?
+    hasAlertStateChanged(device, data) {
+        const before = device.notifications ?? {};
+        const after = data.notifications?.pending ?? {};
+
+        return (before.criticalCount ?? 0) != (after.criticalCount ?? 0)
+            || (before.warningCount ?? 0) != (after.warningCount ?? 0)
+            || (device.type == FLO_WATERSENSOR && device.waterdetect != data.fwProperties?.telemetry_water);
+    };
+
     async refreshDevice(deviceIndex) {
 
         // Do we have valid sessions? 
@@ -652,7 +662,11 @@ class FlobyMoen extends EventEmitter {
 
             this.log.debug("Comparing update time for ", this.flo_devices[deviceIndex].name);
             
-            if (deviceUpdateTime.getTime() == this.flo_devices[deviceIndex].lastUpdate.getTime()) {
+            // Clearing an alert in the Flo app changes the alert counts without the device checking in,
+            // so the check-in time alone can't tell whether there is something new to report.
+            const hasCheckedIn = deviceUpdateTime.getTime() != this.flo_devices[deviceIndex].lastUpdate.getTime();
+
+            if (!hasCheckedIn && !this.hasAlertStateChanged(this.flo_devices[deviceIndex], device_info.data)) {
                 this.log.debug(this.flo_devices[deviceIndex].name, " has no updates.");
                 // polling was successful.
                 this.flo_devices[deviceIndex].errorCount = 0;
@@ -676,8 +690,11 @@ class FlobyMoen extends EventEmitter {
             this.log.debug("Device Updated Data: ", device_info.data);
             this.flo_devices[deviceIndex].lastUpdate = new Date(device_info.data.lastHeardFromTime);
             this.flo_devices[deviceIndex].notifications = device_info.data.notifications.pending;
-            if(this.flo_devices[deviceIndex].offline == 1) this.log.info(`Device is back online: ${this.flo_devices[deviceIndex].name}`);
-            this.flo_devices[deviceIndex].offline = 0;
+            // Only a new check-in proves the device is back online.
+            if (hasCheckedIn) {
+                if(this.flo_devices[deviceIndex].offline == 1) this.log.info(`Device is back online: ${this.flo_devices[deviceIndex].name}`);
+                this.flo_devices[deviceIndex].offline = 0;
+            }
             this.flo_devices[deviceIndex].errorCount = 0;
     
             // determine type of device and update the proper data elements
