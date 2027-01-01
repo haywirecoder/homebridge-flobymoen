@@ -1,5 +1,14 @@
 All notable changes to this project will be documented in this file. This project uses [Semantic Versioning](https://semver.org/).
 # Change Log
+# v1.0.23 (2027-01-01)
+### Enhancements
+* Keep trying when Flo can't be reached at startup. Thanks @maxlapides
+* Dependency bump
+
+### Break fixes
+* Fix leak sensors that stay stuck or miss a leak after a restart Thanks @maxlapides
+
+
 # v1.0.22 (2026-10-25)
 ### Break fixes
 * Multiple correction to Moen SSO (Cognito) auth flow. 
