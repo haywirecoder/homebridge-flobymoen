@@ -1,11 +1,11 @@
 {
   "name": "homebridge-flobymoen",
   "displayName": "Homebridge Flo by Moen",
-  "version": "1.0.22",
+  "version": "1.0.23",
   "description": "A Homebridge plugin for the Flo by Moen system",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test"
   },
   "repository": {
     "type": "git",
@@ -31,7 +31,7 @@
   },
   "homepage": "https://github.com/haywirecoder/homebridge-flobymoen#readme",
   "dependencies": {
-    "axios": "^1.20.0",
-    "node-persist": "^3.1.0"
+    "axios": "^1.23.0",
+    "node-persist": "^4.0.4"
   }
 }
